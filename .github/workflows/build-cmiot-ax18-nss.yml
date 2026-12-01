@@ -1,0 +1,211 @@
+name: Build CMIOT-AX18 NSS
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'Config/**'
+      - 'Scripts/**'
+      - '.github/workflows/build-cmiot-ax18-nss.yml'
+  workflow_dispatch:
+    inputs:
+      TEST:
+        description: 'Dry-run defconfig only without compiling firmware'
+        default: false
+        required: false
+        type: boolean
+
+permissions: write-all
+
+env:
+  WRT_REPO: https://github.com/LiBwrt/openwrt-6.x.git
+  WRT_BRANCH: 25.12-nss
+  WRT_CONFIG: CMIOT-AX18-NSS
+  WRT_THEME: argon
+  WRT_NAME: CMIOT-AX18
+  WRT_SSID: "1900"
+  WRT_IP: 192.168.10.1
+
+jobs:
+  build:
+    name: cmiot_ax18 (25.12-nss)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Initialize Build Environment
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo apt-get -yqq update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential bzip2 ca-certificates ccache clang \
+            cmake cpio curl device-tree-compiler dos2unix file flex \
+            g++-multilib gawk gcc-multilib genisoimage gettext git jq \
+            libbpf-dev libclang-dev libdw-dev libelf-dev libncurses-dev libssl-dev lld \
+            llvm ninja-build patch perl pkgconf python3 python3-cryptography \
+            python3-dev python3-packaging python3-pyelftools python3-setuptools qemu-utils rsync swig \
+            unzip wget xz-utils zlib1g-dev zstd
+
+          sudo timedatectl set-timezone "Asia/Shanghai"
+
+          sudo mkdir -p /mnt/build_wrt
+          sudo chown "$USER:$USER" /mnt/build_wrt
+          ln -sfn /mnt/build_wrt "$GITHUB_WORKSPACE/wrt"
+
+          {
+            echo "WRT_MARK=${GITHUB_REPOSITORY%%/*}"
+            echo "WRT_DATE=$(TZ=UTC-8 date +"%y.%m.%d-%H.%M.%S")"
+          } >> "$GITHUB_ENV"
+
+      - name: Clone LiBwrt Source
+        id: clone-code
+        run: |
+          git clone --depth=1 --single-branch --branch "$WRT_BRANCH" "$WRT_REPO" ./wrt/
+          cd ./wrt/
+          WRT_HASH=$(git rev-parse --short HEAD)
+          echo "WRT_HASH=$WRT_HASH" >> "$GITHUB_ENV"
+          echo "cache_key=cmiot-ax18-$WRT_BRANCH-$WRT_HASH" >> "$GITHUB_OUTPUT"
+
+          PROJECT_MIRRORS_FILE="./scripts/projectsmirrors.json"
+          if [ -f "$PROJECT_MIRRORS_FILE" ]; then
+            jq -e --tab 'del(.[][] | select(test(".cn/|tencent|aliyun")))' \
+              "$PROJECT_MIRRORS_FILE" > "$PROJECT_MIRRORS_FILE.tmp"
+            mv -- "$PROJECT_MIRRORS_FILE.tmp" "$PROJECT_MIRRORS_FILE"
+          fi
+
+      - name: Normalize Scripts
+        run: |
+          find ./Config ./Scripts ./.github/scripts -type f -exec dos2unix {} +
+          chmod +x ./Scripts/*.sh ./.github/scripts/*.sh
+
+      - name: Restore Build Cache
+        id: cache-restore
+        if: ${{ !inputs.TEST }}
+        uses: actions/cache/restore@v4
+        with:
+          key: ${{ steps.clone-code.outputs.cache_key }}
+          restore-keys: cmiot-ax18-${{ env.WRT_BRANCH }}-
+          path: |
+            ./wrt/.ccache
+            ./wrt/staging_dir/host*
+            ./wrt/staging_dir/tool*
+
+      - name: Touch Restored Cache Stamps
+        if: ${{ !inputs.TEST && steps.cache-restore.outputs.cache-matched-key != '' }}
+        run: |
+          find "./wrt/staging_dir" -type d -name "stamp" -not -path "*target*" | while read -r DIR; do
+            find "$DIR" -type f -exec touch {} +
+          done
+          mkdir -p ./wrt/tmp
+          echo "1" > ./wrt/tmp/.build
+
+      - name: Update & Install Feeds
+        run: |
+          cd ./wrt/
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Apply Custom Packages & Fixes
+        run: |
+          cd ./wrt/
+          "$GITHUB_WORKSPACE/Scripts/Packages.sh"
+          "$GITHUB_WORKSPACE/Scripts/Handles.sh"
+          if [ -f "./feeds/packages/utils/i2c-tools/Makefile" ]; then
+            "$GITHUB_WORKSPACE/.github/scripts/prepare-i2c-tools.sh" || true
+          fi
+
+      - name: Apply Config & Settings
+        run: |
+          cd ./wrt/
+          cp "$GITHUB_WORKSPACE/Config/$WRT_CONFIG.txt" .config
+          "$GITHUB_WORKSPACE/Scripts/Settings.sh"
+          "$GITHUB_WORKSPACE/.github/scripts/prepare-build-host.sh"
+          make defconfig -j"$(nproc)"
+          make clean -j"$(nproc)"
+
+      - name: Prepare Rust Toolchain
+        if: ${{ !inputs.TEST }}
+        run: |
+          cd ./wrt/
+          if [ -d "./feeds/packages/lang/rust" ]; then
+            "$GITHUB_WORKSPACE/.github/scripts/prepare-rust.sh"
+          fi
+
+      - name: Download Sources
+        if: ${{ !inputs.TEST }}
+        run: |
+          cd ./wrt/
+          make download -j"$(nproc)"
+
+      - name: Compile Firmware
+        if: ${{ !inputs.TEST }}
+        run: |
+          cd ./wrt/
+          mkdir -p "$GITHUB_WORKSPACE/build-reports"
+          make -j"$(nproc)" BUILD_TIME_LOG="$GITHUB_WORKSPACE/build-reports/parallel.tsv" || \
+            make -j1 V=s BUILD_TIME_LOG="$GITHUB_WORKSPACE/build-reports/serial.tsv"
+
+      - name: Collect Build Reports
+        if: ${{ !inputs.TEST && always() }}
+        continue-on-error: true
+        run: |
+          cd ./wrt/
+          "$GITHUB_WORKSPACE/.github/scripts/collect-build-reports.sh"
+
+      - name: Package Artifacts
+        run: |
+          cd ./wrt/
+          mkdir -p "$GITHUB_WORKSPACE/output"
+          cp -f .config "$GITHUB_WORKSPACE/output/cmiot_ax18-$WRT_BRANCH-$WRT_DATE.config"
+          if [ "${{ inputs.TEST || false }}" != "true" ]; then
+            echo "WRT_KVER=$(find ./bin/targets/ -type f -name '*.manifest' -exec grep -oP '^kernel - \K[\d\.]+' {} \; | head -n1)" >> "$GITHUB_ENV"
+            find ./bin/targets/ -type f \( -iname '*cmiot*ax18*' -o -iname '*.manifest' -o -iname 'sha256sums' \) -exec cp -f {} "$GITHUB_WORKSPACE/output/" \;
+          fi
+          ls -lh "$GITHUB_WORKSPACE/output/"
+
+      - name: Save Build Cache
+        if: ${{ !inputs.TEST && success() && steps.cache-restore.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          key: ${{ steps.clone-code.outputs.cache_key }}
+          path: |
+            ./wrt/.ccache
+            ./wrt/staging_dir/host*
+            ./wrt/staging_dir/tool*
+
+      - name: Upload Build Output Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cmiot-ax18-nss-${{ env.WRT_DATE }}
+          path: ./output/
+          retention-days: 14
+
+      - name: Upload Build Reports Artifact
+        if: ${{ !inputs.TEST && always() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-reports-${{ env.WRT_DATE }}
+          path: ./build-reports/
+          retention-days: 7
+
+      - name: Create GitHub Release
+        if: ${{ !inputs.TEST && success() }}
+        continue-on-error: true
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: cmiot-ax18-nss-${{ env.WRT_DATE }}
+          name: CMIOT-AX18 NSS (${{ env.WRT_DATE }})
+          files: ./output/*
+          body: |
+            - **Target**: `qualcommax/ipq60xx` (`cmiot_ax18`)
+            - **Source**: `${{ env.WRT_REPO }}` (`${{ env.WRT_BRANCH }}` @ `${{ env.WRT_HASH }}`)
+            - **Kernel**: `${{ env.WRT_KVER }}`
+            - **LAN IP**: `${{ env.WRT_IP }}`
+            - **Wi-Fi SSID**: `${{ env.WRT_SSID }}` (Open / No password)
+            - **Theme**: `luci-theme-argon`
+            - **Proxy**: `luci-app-momo` (`sing-box`)
+            - **Note**: Flash `*-squashfs-nand-factory.ubi` via U-Boot Web UI (`192.168.1.1`) without keeping old configs when upgrading from 4.4.60.
