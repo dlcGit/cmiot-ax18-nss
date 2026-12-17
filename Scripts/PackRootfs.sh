@@ -14,12 +14,19 @@ REPORT_FILE="$REPORT_DIR/upx-pack.txt"
 
 echo "=== UPX Packing Report ($(upx --version | head -n1)) ===" >> "$REPORT_FILE"
 
+QEMU_BIN=""
+if command -v qemu-aarch64-static >/dev/null 2>&1; then
+	QEMU_BIN="qemu-aarch64-static"
+elif command -v qemu-aarch64 >/dev/null 2>&1; then
+	QEMU_BIN="qemu-aarch64"
+fi
+
 find_working_arg() {
 	local bin="$1"
 	shift
 	local arg
 	for arg in "$@"; do
-		if timeout 15 qemu-aarch64-static -L "$ROOTFS" "$bin" "$arg" >/dev/null 2>&1; then
+		if timeout 15 "$QEMU_BIN" -L "$ROOTFS" "$bin" "$arg" >/dev/null 2>&1; then
 			echo "$arg"
 			return 0
 		fi
@@ -40,7 +47,7 @@ pack_and_verify() {
 	fi
 
 	local working_arg=""
-	if command -v qemu-aarch64-static >/dev/null 2>&1; then
+	if [ -n "$QEMU_BIN" ]; then
 		working_arg=$(find_working_arg "$bin" "$@" || true)
 	fi
 
@@ -66,10 +73,10 @@ pack_and_verify() {
 	fi
 
 	if [ -n "$working_arg" ]; then
-		if ! timeout 15 qemu-aarch64-static -L "$ROOTFS" "$bin" "$working_arg" >/dev/null 2>&1; then
+		if ! timeout 15 "$QEMU_BIN" -L "$ROOTFS" "$bin" "$working_arg" >/dev/null 2>&1; then
 			cp -p "${bin}.orig" "$bin"
 			rm -f "${bin}.orig"
-			echo "[FALLBACK] $rel_path failed qemu-aarch64 smoke test ('$working_arg'), kept original ($orig_size bytes)" | tee -a "$REPORT_FILE"
+			echo "[FALLBACK] $rel_path failed $QEMU_BIN smoke test ('$working_arg'), kept original ($orig_size bytes)" | tee -a "$REPORT_FILE"
 			return 0
 		fi
 	fi
