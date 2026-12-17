@@ -36,14 +36,28 @@ env:
   WRT_IP: 192.168.10.1
 
 jobs:
+  prepare:
+    name: Resolve Build Matrix
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+    steps:
+      - id: set-matrix
+        run: |
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ] || [ "${{ inputs.PROXY }}" = "all" ] || [ -z "${{ inputs.PROXY }}" ]; then
+            echo 'matrix=["momo","nikki"]' >> "$GITHUB_OUTPUT"
+          else
+            echo "matrix=[\"${{ inputs.PROXY }}\"]" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
+    needs: prepare
     name: cmiot_ax18 (25.12-nss-${{ matrix.PROXY }})
-    if: ${{ github.event_name == 'push' || inputs.PROXY == 'all' || inputs.PROXY == matrix.PROXY }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        PROXY: [momo, nikki]
+        PROXY: ${{ fromJson(needs.prepare.outputs.matrix) }}
     env:
       WRT_PROXY: ${{ matrix.PROXY }}
     steps:
