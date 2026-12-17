@@ -1,0 +1,11 @@
+# Proxy Variant: momo (sing-box full)
+CONFIG_PACKAGE_luci-app-momo=y
+CONFIG_PACKAGE_momo=y
+CONFIG_PACKAGE_sing-box=y
+# CONFIG_PACKAGE_sing-box-tiny is not set
+CONFIG_PACKAGE_kmod-inet-diag=y
+CONFIG_PACKAGE_kmod-netlink-diag=y
+CONFIG_PACKAGE_kmod-nft-socket=y
+CONFIG_PACKAGE_kmod-nft-tproxy=y
+CONFIG_PACKAGE_kmod-tun=y
+CONFIG_PACKAGE_kmod-dummy=y

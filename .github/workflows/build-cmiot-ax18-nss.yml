@@ -10,6 +10,15 @@ on:
       - '.github/workflows/build-cmiot-ax18-nss.yml'
   workflow_dispatch:
     inputs:
+      PROXY:
+        description: 'Proxy variant to build (all, momo, or nikki)'
+        default: 'all'
+        required: true
+        type: choice
+        options:
+          - all
+          - momo
+          - nikki
       TEST:
         description: 'Dry-run defconfig only without compiling firmware'
         default: false
@@ -21,7 +30,6 @@ permissions: write-all
 env:
   WRT_REPO: https://github.com/LiBwrt/openwrt-6.x.git
   WRT_BRANCH: 25.12-nss
-  WRT_CONFIG: CMIOT-AX18-NSS
   WRT_THEME: argon
   WRT_NAME: CMIOT-AX18
   WRT_SSID: "1900"
@@ -29,8 +37,15 @@ env:
 
 jobs:
   build:
-    name: cmiot_ax18 (25.12-nss)
+    name: cmiot_ax18 (25.12-nss-${{ matrix.PROXY }})
+    if: ${{ github.event_name == 'push' || inputs.PROXY == 'all' || inputs.PROXY == matrix.PROXY }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        PROXY: [momo, nikki]
+    env:
+      WRT_PROXY: ${{ matrix.PROXY }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -67,7 +82,7 @@ jobs:
           cd ./wrt/
           WRT_HASH=$(git rev-parse --short HEAD)
           echo "WRT_HASH=$WRT_HASH" >> "$GITHUB_ENV"
-          echo "cache_key=cmiot-ax18-$WRT_BRANCH-$WRT_HASH" >> "$GITHUB_OUTPUT"
+          echo "cache_key=cmiot-ax18-$WRT_BRANCH-$WRT_PROXY-$WRT_HASH" >> "$GITHUB_OUTPUT"
 
           PROJECT_MIRRORS_FILE="./scripts/projectsmirrors.json"
           if [ -f "$PROJECT_MIRRORS_FILE" ]; then
@@ -87,7 +102,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           key: ${{ steps.clone-code.outputs.cache_key }}
-          restore-keys: cmiot-ax18-${{ env.WRT_BRANCH }}-
+          restore-keys: |
+            cmiot-ax18-${{ env.WRT_BRANCH }}-${{ matrix.PROXY }}-
+            cmiot-ax18-${{ env.WRT_BRANCH }}-
           path: |
             ./wrt/.ccache
             ./wrt/staging_dir/host*
@@ -120,7 +137,8 @@ jobs:
       - name: Apply Config & Settings
         run: |
           cd ./wrt/
-          cp "$GITHUB_WORKSPACE/Config/$WRT_CONFIG.txt" .config
+          cat "$GITHUB_WORKSPACE/Config/CMIOT-AX18-NSS-BASE.txt" \
+              "$GITHUB_WORKSPACE/Config/PROXY-$WRT_PROXY.txt" > .config
           "$GITHUB_WORKSPACE/Scripts/Settings.sh"
           "$GITHUB_WORKSPACE/.github/scripts/prepare-build-host.sh"
           make defconfig -j"$(nproc)"
@@ -159,10 +177,15 @@ jobs:
         run: |
           cd ./wrt/
           mkdir -p "$GITHUB_WORKSPACE/output"
-          cp -f .config "$GITHUB_WORKSPACE/output/cmiot_ax18-$WRT_BRANCH-$WRT_DATE.config"
+          cp -f .config "$GITHUB_WORKSPACE/output/cmiot_ax18-$WRT_BRANCH-$WRT_PROXY-$WRT_DATE.config"
           if [ "${{ inputs.TEST || false }}" != "true" ]; then
             echo "WRT_KVER=$(find ./bin/targets/ -type f -name '*.manifest' -exec grep -oP '^kernel - \K[\d\.]+' {} \; | head -n1)" >> "$GITHUB_ENV"
-            find ./bin/targets/ -type f \( -iname '*cmiot*ax18*' -o -iname '*.manifest' -o -iname 'sha256sums' \) -exec cp -f {} "$GITHUB_WORKSPACE/output/" \;
+            for f in $(find ./bin/targets/ -type f \( -iname '*cmiot*ax18*.ubi' -o -iname '*cmiot*ax18*.bin' -o -iname '*cmiot*ax18*.manifest' \)); do
+              base=$(basename "$f")
+              renamed=$(echo "$base" | sed -E "s/(cmiot_ax18)/\1-nss-openlist-$WRT_PROXY/")
+              cp -f "$f" "$GITHUB_WORKSPACE/output/$renamed"
+            done
+            (cd "$GITHUB_WORKSPACE/output" && sha256sum * > sha256sums)
           fi
           ls -lh "$GITHUB_WORKSPACE/output/"
 
@@ -179,7 +202,7 @@ jobs:
       - name: Upload Build Output Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: cmiot-ax18-nss-${{ env.WRT_DATE }}
+          name: cmiot-ax18-nss-${{ matrix.PROXY }}-${{ env.WRT_DATE }}
           path: ./output/
           retention-days: 14
 
@@ -188,7 +211,7 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
-          name: build-reports-${{ env.WRT_DATE }}
+          name: build-reports-${{ matrix.PROXY }}-${{ env.WRT_DATE }}
           path: ./build-reports/
           retention-days: 7
 
@@ -197,15 +220,16 @@ jobs:
         continue-on-error: true
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: cmiot-ax18-nss-${{ env.WRT_DATE }}
-          name: CMIOT-AX18 NSS (${{ env.WRT_DATE }})
+          tag_name: cmiot-ax18-nss-${{ matrix.PROXY }}-${{ env.WRT_DATE }}
+          name: CMIOT-AX18 NSS + OpenList [${{ matrix.PROXY }}] (${{ env.WRT_DATE }})
           files: ./output/*
           body: |
+            - **Variant**: `${{ matrix.PROXY }}`
             - **Target**: `qualcommax/ipq60xx` (`cmiot_ax18`)
             - **Source**: `${{ env.WRT_REPO }}` (`${{ env.WRT_BRANCH }}` @ `${{ env.WRT_HASH }}`)
             - **Kernel**: `${{ env.WRT_KVER }}`
             - **LAN IP**: `${{ env.WRT_IP }}`
             - **Wi-Fi SSID**: `${{ env.WRT_SSID }}` (Open / No password)
             - **Theme**: `luci-theme-argon`
-            - **Proxy**: `luci-app-momo` (`sing-box`)
-            - **Note**: Flash `*-squashfs-nand-factory.ubi` via U-Boot Web UI (`192.168.1.1`) without keeping old configs when upgrading from 4.4.60.
+            - **Pre-installed**: `OpenList v4.2.10` (port `5244`, disabled by default) + `luci-app-${{ matrix.PROXY }}`
+            - **Note**: Flash `*-squashfs-factory.ubi` via U-Boot Web UI (`192.168.1.1`) without keeping old configs when upgrading from 4.4.60.

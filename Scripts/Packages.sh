@@ -22,4 +22,12 @@ UPDATE_PACKAGE() {
 }
 
 UPDATE_PACKAGE "argon" "sbwml/luci-theme-argon" "openwrt-25.12"
-UPDATE_PACKAGE "momo" "nikkinikki-org/OpenWrt-momo" "main"
+UPDATE_PACKAGE "openlist" "OpenListTeam/OpenList-OpenWRT" "main"
+
+if [ "${WRT_PROXY:-momo}" = "nikki" ]; then
+	UPDATE_PACKAGE "nikki" "nikkinikki-org/OpenWrt-nikki" "main"
+	# Clear potential upstream mihomo feed conflicts if any
+	find ./feeds/luci/ ./feeds/packages/ -maxdepth 3 -type d -iname "*mihomo*" -exec rm -rf {} + 2>/dev/null || true
+else
+	UPDATE_PACKAGE "momo" "nikkinikki-org/OpenWrt-momo" "main"
+fi
