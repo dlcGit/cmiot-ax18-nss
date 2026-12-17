@@ -10,13 +10,15 @@ on:
       - '.github/workflows/build-cmiot-ax18-nss.yml'
   workflow_dispatch:
     inputs:
-      PROXY:
-        description: 'Proxy variant to build (all, momo, or nikki)'
+      VARIANT:
+        description: 'Firmware variant to build'
         default: 'all'
         required: true
         type: choice
         options:
           - all
+          - momo-openlist
+          - nikki-openlist
           - momo
           - nikki
       TEST:
@@ -44,22 +46,34 @@ jobs:
     steps:
       - id: set-matrix
         run: |
-          if [ "${{ github.event_name }}" != "workflow_dispatch" ] || [ "${{ inputs.PROXY }}" = "all" ] || [ -z "${{ inputs.PROXY }}" ]; then
-            echo 'matrix=["momo","nikki"]' >> "$GITHUB_OUTPUT"
+          cat <<'EOF' > /tmp/all.json
+          [
+            {"VARIANT":"momo-openlist","PROXY":"momo","OPENLIST":"yes","USE_UPX":"true"},
+            {"VARIANT":"nikki-openlist","PROXY":"nikki","OPENLIST":"yes","USE_UPX":"true"},
+            {"VARIANT":"momo","PROXY":"momo","OPENLIST":"no","USE_UPX":"false"},
+            {"VARIANT":"nikki","PROXY":"nikki","OPENLIST":"no","USE_UPX":"false"}
+          ]
+          EOF
+          SEL="${{ inputs.VARIANT || 'all' }}"
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ] || [ "$SEL" = "all" ]; then
+            echo "matrix=$(jq -c '.' /tmp/all.json)" >> "$GITHUB_OUTPUT"
           else
-            echo "matrix=[\"${{ inputs.PROXY }}\"]" >> "$GITHUB_OUTPUT"
+            echo "matrix=$(jq -c --arg v "$SEL" '[.[] | select(.VARIANT == $v)]' /tmp/all.json)" >> "$GITHUB_OUTPUT"
           fi
 
   build:
     needs: prepare
-    name: cmiot_ax18 (25.12-nss-${{ matrix.PROXY }})
+    name: cmiot_ax18 (${{ matrix.VARIANT }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        PROXY: ${{ fromJson(needs.prepare.outputs.matrix) }}
+        include: ${{ fromJson(needs.prepare.outputs.matrix) }}
     env:
+      WRT_VARIANT: ${{ matrix.VARIANT }}
       WRT_PROXY: ${{ matrix.PROXY }}
+      WRT_OPENLIST: ${{ matrix.OPENLIST }}
+      WRT_UPX: ${{ matrix.USE_UPX }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -75,8 +89,16 @@ jobs:
             g++-multilib gawk gcc-multilib genisoimage gettext git jq \
             libbpf-dev libclang-dev libdw-dev libelf-dev libncurses-dev libssl-dev lld \
             llvm ninja-build patch perl pkgconf python3 python3-cryptography \
-            python3-dev python3-packaging python3-pyelftools python3-setuptools qemu-utils rsync swig \
+            python3-dev python3-packaging python3-pyelftools python3-setuptools qemu-user-static qemu-utils rsync swig \
             unzip wget xz-utils zlib1g-dev zstd
+
+          if [ "$WRT_UPX" = "true" ]; then
+            curl -fsSL "https://github.com/upx/upx/releases/download/v5.3.1/upx-5.3.1-amd64_linux.tar.xz" -o /tmp/upx.tar.xz
+            tar -xf /tmp/upx.tar.xz -C /tmp
+            sudo install -m 0755 /tmp/upx-5.3.1-amd64_linux/upx /usr/local/bin/upx
+            rm -rf /tmp/upx.tar.xz /tmp/upx-5.3.1-amd64_linux
+            upx --version
+          fi
 
           sudo timedatectl set-timezone "Asia/Shanghai"
 
@@ -152,6 +174,7 @@ jobs:
         run: |
           cd ./wrt/
           cat "$GITHUB_WORKSPACE/Config/CMIOT-AX18-NSS-BASE.txt" \
+              "$GITHUB_WORKSPACE/Config/OPENLIST-$WRT_OPENLIST.txt" \
               "$GITHUB_WORKSPACE/Config/PROXY-$WRT_PROXY.txt" > .config
           "$GITHUB_WORKSPACE/Scripts/Settings.sh"
           "$GITHUB_WORKSPACE/.github/scripts/prepare-build-host.sh"
@@ -191,15 +214,26 @@ jobs:
         run: |
           cd ./wrt/
           mkdir -p "$GITHUB_WORKSPACE/output"
-          cp -f .config "$GITHUB_WORKSPACE/output/cmiot_ax18-$WRT_BRANCH-$WRT_PROXY-$WRT_DATE.config"
+          cp -f .config "$GITHUB_WORKSPACE/output/cmiot_ax18-$WRT_BRANCH-$WRT_VARIANT-$WRT_DATE.config"
           if [ "${{ inputs.TEST || false }}" != "true" ]; then
             echo "WRT_KVER=$(find ./bin/targets/ -type f -name '*.manifest' -exec grep -oP '^kernel - \K[\d\.]+' {} \; | head -n1)" >> "$GITHUB_ENV"
             for f in $(find ./bin/targets/ -type f \( -iname '*cmiot*ax18*.ubi' -o -iname '*cmiot*ax18*.bin' -o -iname '*cmiot*ax18*.manifest' \)); do
               base=$(basename "$f")
-              renamed=$(echo "$base" | sed -E "s/(cmiot_ax18)/\1-nss-openlist-$WRT_PROXY/")
+              renamed=$(echo "$base" | sed -E "s/(cmiot_ax18)/\1-nss-$WRT_VARIANT/")
               cp -f "$f" "$GITHUB_WORKSPACE/output/$renamed"
             done
             (cd "$GITHUB_WORKSPACE/output" && sha256sum * > sha256sums)
+            SIZE_SUMMARY=$(ls -lh "$GITHUB_WORKSPACE/output" | awk 'NR>1 {printf "- `%s`: %s\n", $NF, $5}')
+            {
+              echo "SIZE_SUMMARY<<EOF"
+              echo "$SIZE_SUMMARY"
+              if [ -f "$GITHUB_WORKSPACE/build-reports/upx-pack.txt" ]; then
+                echo ""
+                echo "### UPX Packing Log"
+                cat "$GITHUB_WORKSPACE/build-reports/upx-pack.txt"
+              fi
+              echo "EOF"
+            } >> "$GITHUB_ENV"
           fi
           ls -lh "$GITHUB_WORKSPACE/output/"
 
@@ -216,7 +250,7 @@ jobs:
       - name: Upload Build Output Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: cmiot-ax18-nss-${{ matrix.PROXY }}-${{ env.WRT_DATE }}
+          name: cmiot-ax18-nss-${{ matrix.VARIANT }}-${{ env.WRT_DATE }}
           path: ./output/
           retention-days: 14
 
@@ -225,7 +259,7 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
-          name: build-reports-${{ matrix.PROXY }}-${{ env.WRT_DATE }}
+          name: build-reports-${{ matrix.VARIANT }}-${{ env.WRT_DATE }}
           path: ./build-reports/
           retention-days: 7
 
@@ -234,16 +268,18 @@ jobs:
         continue-on-error: true
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: cmiot-ax18-nss-${{ matrix.PROXY }}-${{ env.WRT_DATE }}
-          name: CMIOT-AX18 NSS + OpenList [${{ matrix.PROXY }}] (${{ env.WRT_DATE }})
+          tag_name: cmiot-ax18-nss-${{ matrix.VARIANT }}-${{ env.WRT_DATE }}
+          name: CMIOT-AX18 NSS [${{ matrix.VARIANT }}] (${{ env.WRT_DATE }})
           files: ./output/*
           body: |
-            - **Variant**: `${{ matrix.PROXY }}`
-            - **Target**: `qualcommax/ipq60xx` (`cmiot_ax18`)
+            - **Variant**: `${{ matrix.VARIANT }}` (Proxy: `${{ matrix.PROXY }}`, OpenList: `${{ matrix.OPENLIST }}`, UPX: `${{ matrix.USE_UPX }}`)
+            - **Target**: `qualcommax/ipq60xx` (`cmiot_ax18`), SquashFS `1024K`
             - **Source**: `${{ env.WRT_REPO }}` (`${{ env.WRT_BRANCH }}` @ `${{ env.WRT_HASH }}`)
             - **Kernel**: `${{ env.WRT_KVER }}`
-            - **LAN IP**: `${{ env.WRT_IP }}`
-            - **Wi-Fi SSID**: `${{ env.WRT_SSID }}` (Open / No password)
-            - **Theme**: `luci-theme-argon`
-            - **Pre-installed**: `OpenList v4.2.10` (port `5244`, disabled by default) + `luci-app-${{ matrix.PROXY }}`
-            - **Note**: Flash `*-squashfs-factory.ubi` via U-Boot Web UI (`192.168.1.1`) without keeping old configs when upgrading from 4.4.60.
+            - **LAN IP**: `${{ env.WRT_IP }}` | **Wi-Fi SSID**: `${{ env.WRT_SSID }}` (Open) | **Theme**: `argon`
+            - **Included**: `ZeroTier` + `WireGuard` + `DDNS` + `WOL` + `KMS` + `CPUFreq` + `ARPBIND` + `Diagnostics`
+
+            ### Output Sizes
+            ${{ env.SIZE_SUMMARY }}
+
+            > Flash `*-squashfs-factory.ubi` via U-Boot Web UI (`192.168.1.1`) without keeping old configs when upgrading from 4.4.60.

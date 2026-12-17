@@ -1,0 +1,3 @@
+# Exclude OpenList
+# CONFIG_PACKAGE_luci-app-openlist is not set
+# CONFIG_PACKAGE_openlist is not set
