@@ -49,11 +49,25 @@ UPX 压缩虽然把文件体积压进了 128 MiB 闪存，但**运行时会把�
 - 实测 `nikki-openlist` 刷入后 **`/overlay` 总计 `14.2 MiB`、可用约 `13.4 MiB`**——**空间非常紧张，务必遵循下方「小闪存防爆」建议**。
 
 #### 3. 需要刷 U-Boot 吗？
-- **强烈建议刷入不死 U-Boot**（如 `uboot-cmiot-ax18.bin`，支持 Web UI `192.168.1.1` 刷写 `*-squashfs-factory.ubi`），既方便刷入本固件，也方便救砖。**提示**：进 U-Boot 恢复界面时，请避开靠近复位键的网口（通常是 WAN），插其他 LAN 口访问 `192.168.1.1`。
-- **硬改 512MB / 1GB 内存的机器**：必须先刷入对应容量的 **`0:CDT` 内存时序**，否则系统只能识别原容量（扩容后如遇随机重启，优先排查内存颗粒与 `CDT`）。
-- **刷机包选择**：
-  - 从 **4.4.60 老内核** 或其他分支首次刷入本 **6.12 / `25.12-nss`** 固件：**在 U-Boot Web UI（`192.168.1.1`）刷入 `*-squashfs-factory.ubi`，切勿保留旧配置**；
-  - 后续同属 **`25.12-nss`** 系列之间的升级：使用 **`*-squashfs-sysupgrade.bin`**。
+- **强烈建议刷入不死 U-Boot**（如 [`chenxin527/uboot-qsdk12.5-build`](https://github.com/chenxin527/uboot-qsdk12.5-build) 最新发布同时提供 `uboot-ipq60xx-cmiot_ax18-*.bin` 与 `uboot-ipq60xx-zn_m2-*.bin`；基于 [`1980490718/u-boot-2016`](https://github.com/1980490718/u-boot-2016)）。
+  - **网口提示**：进 U-Boot 恢复界面（`192.168.1.1`）时，请避开靠近复位键的网口（通常是 WAN），插其他 LAN 口访问。
+  - **上传坑提示（实测）**：部分老版 U-Boot Web UI 限制**最大并发连接数为 2**，浏览器上传大型 `.ubi`（如 `75.8 MB`）时可能因多连接失败；如遇上传中断，请改用单连接命令行/Shell（如 `curl` 单线程）直接向 U-Boot 推送 `.ubi` 文件，或换用新版 U-Boot。
+- **硬改 512MB / 1GB 内存的机器**：必须先刷入对应容量与颗粒的 **`0:CDT` 内存时序**（可至恩山论坛检索“和目 AX18 / 兆能 M2 1G CDT”与 `ax18-mibib.bin`，按自身内存颗粒核对；如扩容后随机重启，优先排查内存颗粒与 `CDT`）。
+- **备份与安全警告**：刷机前请自行备份 **`0:art`（唯一无线校准与 MAC）** 与 `0:appsblenv`，**切勿刷入他人的 `0:art` 或将其上传至公开仓库**。
+
+#### 4. 本机已验证的大分区参考（`cat /proc/mtd`）
+刷机前可执行 `cat /proc/mtd` 核对关键分区（以下为 `cmiot_ax18` 实测可用布局）：
+```text
+mtd1:  00100000 00020000 "0:mibib"      # 分区表（1 MiB）
+mtd10: 00080000 00020000 "0:cdt"        # 内存时序配置（512 KiB）
+mtd13: 00180000 00020000 "0:appsbl"     # U-Boot（1.5 MiB）
+mtd15: 00080000 00020000 "0:art"        # 无线校准数据，仅限本机备份！
+mtd16: 06080000 00020000 "rootfs"       # 96.5 MiB（UBI 实测可用 93.4 MiB）
+```
+
+#### 5. 刷机包选择
+- 从 **4.4.60 老内核** 或其他分支首次刷入本 **6.12 / `25.12-nss`** 固件：**在 U-Boot Web UI（`192.168.1.1`）刷入 `*-squashfs-factory.ubi`，切勿保留旧配置**；
+- 后续同属 **`25.12-nss`** 系列之间的升级：使用 **`*-squashfs-sysupgrade.bin`**。
 
 ---
 
@@ -140,11 +154,25 @@ Measured on a real **`cmiot_ax18` (1 GB RAM mod) running `nikki-openlist` (`26.1
 - On `nikki-openlist`, `/overlay` reports `14.2 MiB` total (**`~13.4 MiB` free**), so keep runtime caches in `/tmp` RAM (see tips below).
 
 #### 3. Do You Need a Custom U-Boot?
-- **Strongly recommended.** A recovery U-Boot (`uboot-cmiot-ax18.bin`) with Web UI (`192.168.1.1`) makes flashing `*-squashfs-factory.ubi` and recovering from bad configs safe and easy. Note: avoid the port next to the Reset button (usually WAN) when accessing the U-Boot Web UI.
-- **512 MB / 1 GB RAM mod users**: Make sure your **`0:CDT`** partition matches your DRAM timings (random reboots after upgrading RAM are usually caused by mismatched `CDT` or DRAM chips).
-- **Which image to flash**:
-  - Upgrading from **kernel `4.4.60`** or another firmware branch: flash **`*-squashfs-factory.ubi`** via U-Boot Web UI (`192.168.1.1`) **without keeping old settings**.
-  - Upgrading between **`25.12-nss`** builds: use **`*-squashfs-sysupgrade.bin`**.
+- **Strongly recommended.** Use the actively maintained [`chenxin527/uboot-qsdk12.5-build`](https://github.com/chenxin527/uboot-qsdk12.5-build) (latest release ships both `uboot-ipq60xx-cmiot_ax18-*.bin` and `uboot-ipq60xx-zn_m2-*.bin`, derived from [`1980490718/u-boot-2016`](https://github.com/1980490718/u-boot-2016)).
+  - **Port note**: Avoid the Ethernet port next to the Reset button (usually WAN) when accessing the U-Boot Web UI (`192.168.1.1`).
+  - **Upload quirk (verified)**: Some older U-Boot builds cap **concurrent connections at 2**, which can cause browser uploads of large `.ubi` files (`~75.8 MB`) to fail. If that happens, upload via a single-connection CLI/shell request (e.g. `curl`) or update to a newer U-Boot.
+- **512 MB / 1 GB RAM mod users**: Flash a **`0:CDT`** matching your DRAM size and chip timings (source `ax18-mibib.bin` and `1G CDT` from the community matching your exact RAM chip; random reboots after modding usually point to `CDT`/RAM mismatch).
+- **Backup warning**: Back up your own **`0:art` (unique Wi-Fi calibration & MACs)** and `0:appsblenv` before flashing. **Never publish or flash another device's `0:art`.**
+
+#### 4. Verified Large-Partition Reference (`cat /proc/mtd`)
+Run `cat /proc/mtd` to confirm your layout matches before flashing:
+```text
+mtd1:  00100000 00020000 "0:mibib"      # Partition table (1 MiB)
+mtd10: 00080000 00020000 "0:cdt"        # RAM timings (512 KiB)
+mtd13: 00180000 00020000 "0:appsbl"     # U-Boot (1.5 MiB)
+mtd15: 00080000 00020000 "0:art"        # Radio calibration — keep private!
+mtd16: 06080000 00020000 "rootfs"       # 96.5 MiB (93.4 MiB usable UBI)
+```
+
+#### 5. Which Image to Flash
+- Upgrading from **kernel `4.4.60`** or another firmware branch: flash **`*-squashfs-factory.ubi`** via U-Boot Web UI (`192.168.1.1`) **without keeping old settings**.
+- Upgrading between **`25.12-nss`** builds: use **`*-squashfs-sysupgrade.bin`**.
 
 ---
 
