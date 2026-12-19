@@ -1,8 +1,8 @@
 <div align="center">
 
-# CMIOT-AX18 NSS OpenWrt 云编译固件 / Cloud Build
+# CMIOT-AX18 / 兆能 M2 (ZN-M2) NSS OpenWrt 云编译固件 / Cloud Build
 
-**基于 `LiBwrt/openwrt-6.x`（`25.12-nss` 分支 · Linux `6.12`）的 CMIOT-AX18 自动化云编译固件**
+**基于 `LiBwrt/openwrt-6.x`（`25.12-nss` 分支 · Linux `6.12`）的和目 CMIOT-AX18 / 兆能 M2（`ZN-M2` / `zn_m2`）自动化云编译固件**
 
 [中文说明](#中文说明) | [English](#english)
 
@@ -16,14 +16,16 @@
 
 本仓库目前仅使用单一代码分支 `main`，通过 GitHub Actions 构建矩阵自动发布 **4 个固件变体**（均预装 **ZeroTier**，使用 `1024K` `xz` SquashFS 压缩）。
 
+> **适用机型（固件通用）**：**中国移动和目 `CMIOT-AX18`**（老款光滑外壳、4 指示灯、高通 IPQ60xx 方案）与 **兆能 `ZN-M2`（兆能 M2）** 硬件方案一致，**固件与 U-Boot 通用**（刷机与 `0:CDT` 内存时序请按自己实际硬件核对）。**⚠️ 新款和目 AX18 已更换其他 CPU 方案，切勿刷入本固件！**
+
 ### 一、固件变体与适用环境
 
 | 变体 (`VARIANT`) | 代理内核 | OpenList | UPX 5.3.1 压缩 | 最新 `factory.ubi` / `sysupgrade.bin` | 内存要求与建议 |
 | --- | --- | :---: | :---: | :---: | --- |
 | **`nikki-openlist`** | `luci-app-nikki` (`mihomo-meta`) + `yq` | ✅ `v4.2.10` | ✅ 已压缩 | `75.8 MB` / `73.0 MB` | **必须 / 强烈建议 1GB 内存硬改**（见下方实测说明） |
 | **`momo-openlist`** | `luci-app-momo` (`sing-box` 完整版) | ✅ `v4.2.10` | ✅ 已压缩 | `69.0 MB` / `66.5 MB` | **必须 / 强烈建议 1GB 内存硬改** |
-| **`nikki`** | `luci-app-nikki` (`mihomo-meta`) + `yq` | ❌ 无 | ❌ 原生 ELF | `40.9 MB` / `39.2 MB` | 无需 UPX 运行时解压，适合原厂/512MB 内存及追求剩余闪存空间 |
-| **`momo`** | `luci-app-momo` (`sing-box` 完整版) | ❌ 无 | ❌ 原生 ELF | `33.4 MB` / `31.9 MB` | 轻量最稳，剩余 `/overlay` 最大，适合原厂/512MB 内存 |
+| **`nikki`** | `luci-app-nikki` (`mihomo-meta`) + `yq` | ❌ 无 | ❌ 原生 ELF | `40.9 MB` / `39.2 MB` | **建议 ≥512MB 内存**（含完整 Wi-Fi 6 `ath11k`，原厂 256MB 不推荐） |
+| **`momo`** | `luci-app-momo` (`sing-box` 完整版) | ❌ 无 | ❌ 原生 ELF | `33.4 MB` / `31.9 MB` | **建议 ≥512MB 内存**；轻量最稳、剩余 `/overlay` 最大 |
 
 > **历史 Release 说明**：早期 `26.12.17-16.08.42` / `16.09.01`（标题含 `NSS + OpenList`）为未启用 UPX 的旧构建，体积偏大（`86.6 MB` / `78.8 MB`），已贴近闪存上限；**请优先下载最新 `19.14.x` 系列 Release**（`nikki-openlist` `26.12.17-19.14.50` 等）。  
 > **关于 UPX 兜底**：如真机上 UPX 二进制出现段错误或无法启动，请改刷不带 UPX 的 `nikki` 或 `momo` 变体。
@@ -42,12 +44,13 @@ UPX 压缩虽然把文件体积压进了 128 MiB 闪存，但**运行时会把�
 - **结论**：双开 `openlist` + 代理内核时，256MB 内存必 OOM，512MB 内存也极易触顶/OOM；**请确保已硬改 1GB 内存并刷入对应 1G 时序的 `0:CDT`**。原厂内存请选用不含 OpenList 的 **`nikki`** 或 **`momo`** 变体。
 
 #### 2. 需要改大分区吗？
-- **不需要额外改大分区**。4 个变体（含最大的 `nikki-openlist` `75.8 MB`）均直接适配 CMIOT-AX18 **128 MiB SPI-NAND** 标准分区（UBI `ubi0` 实测可用 `93.4 MiB`，其中 `kernel` `5.4 MiB`、`rootfs` `67.6 MiB`、`rootfs_data` `17.4 MiB`）。
+- **如已刷过社区大分区表（`ax18-mibib.bin` / `rootfs` ≈ `96.5 MiB`）**：**不需要再次改分区**。4 个变体（含最大的 `nikki-openlist` `75.8 MB`）均直接适配该 128 MiB SPI-NAND 大分区布局（UBI `ubi0` 实测可用 `93.4 MiB`，其中 `kernel` `5.4 MiB`、`rootfs` `67.6 MiB`、`rootfs_data` `17.4 MiB`）。
+- **如仍是原厂分区表**：请先刷入适配 AX18 / 兆能 M2 的 **`0:MIBIB` 大分区表（如 `ax18-mibib.bin`）** 与不死 U-Boot，再刷入本仓库固件（特别是 `*-openlist` 变体，原厂双分区放不下）。
 - 实测 `nikki-openlist` 刷入后 **`/overlay` 总计 `14.2 MiB`、可用约 `13.4 MiB`**——**空间非常紧张，务必遵循下方「小闪存防爆」建议**。
 
 #### 3. 需要刷 U-Boot 吗？
-- **强烈建议刷入不死 U-Boot**（如支持 Web UI `192.168.1.1` 刷写 `*-squashfs-factory.ubi` 的 U-Boot），既方便刷入本固件，也方便救砖。
-- **硬改 1GB 内存的机器**：必须先刷入适配 **1GB 内存时序的 `0:CDT`**，否则系统只能识别原容量。
+- **强烈建议刷入不死 U-Boot**（如 `uboot-cmiot-ax18.bin`，支持 Web UI `192.168.1.1` 刷写 `*-squashfs-factory.ubi`），既方便刷入本固件，也方便救砖。**提示**：进 U-Boot 恢复界面时，请避开靠近复位键的网口（通常是 WAN），插其他 LAN 口访问 `192.168.1.1`。
+- **硬改 512MB / 1GB 内存的机器**：必须先刷入对应容量的 **`0:CDT` 内存时序**，否则系统只能识别原容量（扩容后如遇随机重启，优先排查内存颗粒与 `CDT`）。
 - **刷机包选择**：
   - 从 **4.4.60 老内核** 或其他分支首次刷入本 **6.12 / `25.12-nss`** 固件：**在 U-Boot Web UI（`192.168.1.1`）刷入 `*-squashfs-factory.ubi`，切勿保留旧配置**；
   - 后续同属 **`25.12-nss`** 系列之间的升级：使用 **`*-squashfs-sysupgrade.bin`**。
@@ -100,7 +103,9 @@ UPX 压缩虽然把文件体积压进了 128 MiB 闪存，但**运行时会把�
 
 ## English
 
-Automated cloud build of **ImmortalWrt** (`LiBwrt/openwrt-6.x`, branch `25.12-nss`, Linux `6.12`) for **CMIOT-AX18** (`qualcommax/ipq60xx`).
+Automated cloud build of **ImmortalWrt** (`LiBwrt/openwrt-6.x`, branch `25.12-nss`, Linux `6.12`) for **CMIOT-AX18 (和目 AX18)** and **ZN-M2 (兆能 M2, `zn_m2`)** (`qualcommax/ipq60xx`).
+
+> **Compatible Hardware**: The legacy **CMIOT-AX18** (smooth shell, 4 LEDs, Qualcomm IPQ60xx) and **ZN-M2 (兆能 M2)** share the same hardware platform and firmware/U-Boot. **⚠️ Do NOT flash on the newer CMIOT-AX18 revision using a different SoC.**
 
 This repository uses a single branch (`main`) and builds **4 firmware variants** via GitHub Actions matrix. All variants come with **ZeroTier** pre-installed and `1024K` `xz` SquashFS compression.
 
@@ -110,8 +115,8 @@ This repository uses a single branch (`main`) and builds **4 firmware variants**
 | --- | --- | :---: | :---: | :---: | --- |
 | **`nikki-openlist`** | `luci-app-nikki` (`mihomo-meta`) + `yq` | ✅ `v4.2.10` | ✅ Packed | `75.8 MB` / `73.0 MB` | **1 GB RAM hardware mod required/strongly recommended** |
 | **`momo-openlist`** | `luci-app-momo` (`sing-box` full) | ✅ `v4.2.10` | ✅ Packed | `69.0 MB` / `66.5 MB` | **1 GB RAM hardware mod required/strongly recommended** |
-| **`nikki`** | `luci-app-nikki` (`mihomo-meta`) + `yq` | ❌ No | ❌ Native ELF | `40.9 MB` / `39.2 MB` | Stock / 512 MB friendly, no UPX `/memfd` overhead |
-| **`momo`** | `luci-app-momo` (`sing-box` full) | ❌ No | ❌ Native ELF | `33.4 MB` / `31.9 MB` | Lightest variant with largest free `/overlay` |
+| **`nikki`** | `luci-app-nikki` (`mihomo-meta`) + `yq` | ❌ No | ❌ Native ELF | `40.9 MB` / `39.2 MB` | **≥512 MB RAM recommended** (full `ath11k` Wi-Fi 6; stock 256 MB not recommended) |
+| **`momo`** | `luci-app-momo` (`sing-box` full) | ❌ No | ❌ Native ELF | `33.4 MB` / `31.9 MB` | **≥512 MB RAM recommended**; lightest variant with largest free `/overlay` |
 
 > **Legacy Releases**: Older builds tagged `26.12.17-16.08.42` / `16.09.01` (`NSS + OpenList`) were built without UPX (`86.6 MB` / `78.8 MB`) and sit very close to the flash ceiling. **Prefer the latest `19.14.x` releases** (e.g. `nikki-openlist` `26.12.17-19.14.50`).  
 > **UPX Fallback**: If any UPX-packed binary fails or segfaults on real hardware, flash the unpacked `nikki` or `momo` variant instead.
@@ -130,12 +135,13 @@ Measured on a real **`cmiot_ax18` (1 GB RAM mod) running `nikki-openlist` (`26.1
 - **Takeaway**: Running `openlist` + proxy together will OOM on 256 MB and is unsafe on 512 MB. **Use a 1 GB RAM mod with a matching 1 GB `0:CDT` timing table** for `*-openlist`, or pick the unpacked `nikki` / `momo` variants on stock RAM.
 
 #### 2. Do You Need to Repartition Flash?
-- **No.** All 4 variants (including `nikki-openlist` at `75.8 MB`) fit the standard **128 MiB SPI-NAND** layout (`ubi0` usable ≈ `93.4 MiB`: `kernel` `5.4 MiB`, `rootfs` `67.6 MiB`, `rootfs_data` `17.4 MiB`).
+- **Already on the community large partition table (`ax18-mibib.bin`, `rootfs` ≈ `96.5 MiB`)?** **No further change needed.** All 4 variants (including `nikki-openlist` at `75.8 MB`) fit directly (`ubi0` usable ≈ `93.4 MiB`: `kernel` `5.4 MiB`, `rootfs` `67.6 MiB`, `rootfs_data` `17.4 MiB`).
+- **Still on the stock partition table?** Flash a large-partition **`0:MIBIB` table (e.g. `ax18-mibib.bin`)** and recovery U-Boot first—especially for `*-openlist` images, which will not fit in the stock dual-partition layout.
 - On `nikki-openlist`, `/overlay` reports `14.2 MiB` total (**`~13.4 MiB` free**), so keep runtime caches in `/tmp` RAM (see tips below).
 
 #### 3. Do You Need a Custom U-Boot?
-- **Strongly recommended.** A recovery U-Boot with Web UI (`192.168.1.1`) makes flashing `*-squashfs-factory.ubi` and recovering from bad configs safe and easy.
-- **1 GB RAM mod users**: Make sure your **`0:CDT`** partition matches your 1 GB DRAM timings.
+- **Strongly recommended.** A recovery U-Boot (`uboot-cmiot-ax18.bin`) with Web UI (`192.168.1.1`) makes flashing `*-squashfs-factory.ubi` and recovering from bad configs safe and easy. Note: avoid the port next to the Reset button (usually WAN) when accessing the U-Boot Web UI.
+- **512 MB / 1 GB RAM mod users**: Make sure your **`0:CDT`** partition matches your DRAM timings (random reboots after upgrading RAM are usually caused by mismatched `CDT` or DRAM chips).
 - **Which image to flash**:
   - Upgrading from **kernel `4.4.60`** or another firmware branch: flash **`*-squashfs-factory.ubi`** via U-Boot Web UI (`192.168.1.1`) **without keeping old settings**.
   - Upgrading between **`25.12-nss`** builds: use **`*-squashfs-sysupgrade.bin`**.
